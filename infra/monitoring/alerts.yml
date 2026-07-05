@@ -1,0 +1,20 @@
+groups:
+  - name: taskplatform_alerts
+    rules:
+      - alert: InstanceDown
+        expr: up == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Instance {{ $labels.instance }} down"
+          description: "An instance of the task management platform has been down for more than 1 minute."
+
+      - alert: HighHttpLatency
+        expr: http_request_duration_seconds{quantile="0.9"} > 2
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High HTTP latency on {{ $labels.route }}"
+          description: "90% of requests on route {{ $labels.route }} are taking longer than 2 seconds."
