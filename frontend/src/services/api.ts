@@ -1,86 +1,80 @@
-import axios, { AxiosInstance, InternalAxiosRequestConfig, AxiosResponse } from 'axios';
-import { useAuthStore } from '../store/authStore';
+import axios, { AxiosInstance, InternalAxiosRequestConfig } from 'axios';
 
-const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:4000';
+const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:4000';
 
-export const apiClient: AxiosInstance = axios.create({
-  baseURL: API_BASE_URL,
-  headers: {
-    'Content-Type': 'application/json'
-  }
+let accessToken: string | null = null;
+let isRefreshing = false;
+let refreshQueue: Array<(token: string) => void> = [];
+
+export function setAccessToken(token: string | null) {
+  accessToken = token;
+}
+
+export function getAccessToken() {
+  return accessToken;
+}
+
+const api: AxiosInstance = axios.create({
+  baseURL: `${API_URL}/api/v1`,
+  headers: { 'Content-Type': 'application/json' }
 });
 
-// Request interceptor: inject the access token from memory store
-apiClient.interceptors.request.use(
-  (config: InternalAxiosRequestConfig) => {
-    const token = useAuthStore.getState().accessToken;
-    if (token) {
-      config.headers.Authorization = `Bearer ${token}`;
-    }
-    return config;
-  },
-  (error) => Promise.reject(error)
-);
+// Request interceptor: attach token
+api.interceptors.request.use((config: InternalAxiosRequestConfig) => {
+  if (accessToken) {
+    config.headers.Authorization = `Bearer ${accessToken}`;
+  }
+  return config;
+});
 
-// Response interceptor: handle 401 → auto-refresh
-let isRefreshing = false;
-let refreshSubscribers: Array<(token: string) => void> = [];
-
-function subscribeTokenRefresh(callback: (token: string) => void) {
-  refreshSubscribers.push(callback);
-}
-
-function onRefreshSuccess(newToken: string) {
-  refreshSubscribers.forEach((callback) => callback(newToken));
-  refreshSubscribers = [];
-}
-
-apiClient.interceptors.response.use(
-  (response: AxiosResponse) => response,
+// Response interceptor: handle token expiry
+api.interceptors.response.use(
+  (response) => response,
   async (error) => {
     const originalRequest = error.config;
 
-    // If 401 and not the refresh endpoint itself
     if (
       error.response?.status === 401 &&
-      !originalRequest._retry &&
-      !originalRequest.url?.includes('/auth/refresh') &&
-      !originalRequest.url?.includes('/auth/login')
+      error.response?.data?.error?.code === 'TOKEN_EXPIRED' &&
+      !originalRequest._retry
     ) {
+      originalRequest._retry = true;
+
       if (isRefreshing) {
-        // Queue the request until refresh is done
-        return new Promise((resolve, reject) => {
-          subscribeTokenRefresh((token: string) => {
+        return new Promise((resolve) => {
+          refreshQueue.push((token: string) => {
             originalRequest.headers.Authorization = `Bearer ${token}`;
-            resolve(apiClient(originalRequest));
+            resolve(api(originalRequest));
           });
         });
       }
 
-      originalRequest._retry = true;
       isRefreshing = true;
+      const refreshToken = localStorage.getItem('refreshToken');
+
+      if (!refreshToken) {
+        window.location.href = '/login';
+        return Promise.reject(error);
+      }
 
       try {
-        const refreshToken = localStorage.getItem('refreshToken');
-        if (!refreshToken) {
-          useAuthStore.getState().logout();
-          return Promise.reject(error);
-        }
+        const { data } = await axios.post(`${API_URL}/api/v1/auth/refresh`, { refreshToken });
+        const newToken = data.data.tokens.accessToken;
+        const newRefreshToken = data.data.tokens.refreshToken;
 
-        const response = await axios.post(`${API_BASE_URL}/api/v1/auth/refresh`, { refreshToken });
-        const { tokens } = response.data.data;
+        setAccessToken(newToken);
+        localStorage.setItem('refreshToken', newRefreshToken);
 
-        // Update the in-memory token
-        useAuthStore.getState().setAccessToken(tokens.accessToken);
-        // Store new refresh token
-        localStorage.setItem('refreshToken', tokens.refreshToken);
+        refreshQueue.forEach(cb => cb(newToken));
+        refreshQueue = [];
 
-        onRefreshSuccess(tokens.accessToken);
-        originalRequest.headers.Authorization = `Bearer ${tokens.accessToken}`;
-        return apiClient(originalRequest);
-      } catch (refreshError) {
-        useAuthStore.getState().logout();
-        return Promise.reject(refreshError);
+        originalRequest.headers.Authorization = `Bearer ${newToken}`;
+        return api(originalRequest);
+      } catch {
+        localStorage.removeItem('refreshToken');
+        setAccessToken(null);
+        window.location.href = '/login';
+        return Promise.reject(error);
       } finally {
         isRefreshing = false;
       }
@@ -90,4 +84,4 @@ apiClient.interceptors.response.use(
   }
 );
 
-export default apiClient;
+export default api;

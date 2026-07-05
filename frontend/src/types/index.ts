@@ -14,31 +14,13 @@ export interface Tokens {
   expiresIn: number;
 }
 
-export interface AuthState {
-  user: User | null;
-  accessToken: string | null;
-  isAuthenticated: boolean;
-  isLoading: boolean;
-}
-
 export interface Workspace {
   id: string;
   name: string;
   slug: string;
   ownerId: string;
-  role?: string;
   memberCount: number;
   createdAt: string;
-}
-
-export interface WorkspaceMember {
-  userId: string;
-  email: string;
-  username: string;
-  fullName: string | null;
-  avatarUrl: string | null;
-  role: 'admin' | 'manager' | 'member' | 'guest';
-  joinedAt: string;
 }
 
 export interface Project {
@@ -46,62 +28,45 @@ export interface Project {
   workspaceId: string;
   name: string;
   description: string | null;
-  createdBy: { id: string; username: string } | null;
+  createdBy: { id: string; username: string };
   boards?: Board[];
   createdAt: string;
 }
 
 export interface Board {
   id: string;
-  projectId: string;
+  projectId?: string;
   name: string;
   position: number;
   createdAt?: string;
-  tasks?: Task[];
 }
-
-export type Priority = 'critical' | 'high' | 'medium' | 'low';
-export type TaskStatus = 'todo' | 'in_progress' | 'in_review' | 'done' | 'cancelled';
 
 export interface Task {
   id: string;
   boardId: string;
   title: string;
   description: string | null;
-  assignee: {
-    id: string;
-    username: string;
-    fullName?: string | null;
-    avatarUrl?: string | null;
-  } | null;
+  assignee: { id: string; username: string; fullName?: string | null; avatarUrl?: string | null } | null;
   createdBy: { id: string; username: string } | null;
-  priority: Priority;
-  status: TaskStatus;
+  priority: 'critical' | 'high' | 'medium' | 'low';
+  status: 'todo' | 'in_progress' | 'in_review' | 'done' | 'cancelled';
   dueDate: string | null;
   tags: string[];
   position: number;
   commentCount: number;
   createdAt: string;
-  updatedAt?: string;
+  updatedAt: string;
 }
 
 export interface Comment {
   id: string;
   taskId: string;
   content: string;
-  author: { id: string; username: string; avatarUrl: string | null } | null;
+  author: { id: string; username: string; avatarUrl?: string | null };
   parentId: string | null;
   mentions?: string[];
   createdAt: string;
-}
-
-export interface ActivityLog {
-  id: string;
-  taskId: string | null;
-  actor: { id: string; username: string; avatarUrl: string | null } | null;
-  action: string;
-  metadata: Record<string, any>;
-  createdAt: string;
+  updatedAt?: string;
 }
 
 export interface Notification {
@@ -114,43 +79,31 @@ export interface Notification {
   createdAt: string;
 }
 
-export interface Pagination {
-  page: number;
-  limit: number;
-  total: number;
-  totalPages: number;
-  hasNextPage: boolean;
-  hasPrevPage: boolean;
+export interface WorkspaceMember {
+  userId: string;
+  email: string;
+  username: string;
+  fullName?: string | null;
+  avatarUrl?: string | null;
+  role: 'admin' | 'manager' | 'member' | 'guest';
+  joinedAt: string;
 }
 
 export interface ApiResponse<T> {
   success: boolean;
   data?: T;
-  error?: {
-    code: string;
-    message: string;
-    details: Array<{ field?: string; message: string }>;
-  };
+  error?: { code: string; message: string; details: { field: string; message: string }[] };
   requestId: string;
 }
 
-export interface AnalyticsSummary {
-  period: { startDate: string; endDate: string };
-  summary: {
-    totalTasksCreated: number;
-    totalTasksCompleted: number;
-    completionRate: number;
-    avgCompletionTimeHours: number;
-    overdueTasksCount: number;
-    activeMembers: number;
+export interface PaginatedResponse<T> {
+  items: T[];
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+    hasNextPage: boolean;
+    hasPrevPage: boolean;
   };
-  tasksByPriority: Record<Priority, number>;
-  tasksByStatus: Record<TaskStatus, number>;
-  tasksByMember: Array<{
-    user: { id: string; username: string };
-    assigned: number;
-    completed: number;
-    avgCompletionTimeHours: number;
-  }>;
-  completionTrend: Array<{ date: string; created: number; completed: number }>;
 }

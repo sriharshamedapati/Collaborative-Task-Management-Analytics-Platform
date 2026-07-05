@@ -1,9 +1,6 @@
-version: '3.8'
-
 services:
   postgres:
     image: postgres:15-alpine
-    container_name: postgres
     environment:
       POSTGRES_USER: taskuser
       POSTGRES_PASSWORD: taskpass
@@ -20,7 +17,6 @@ services:
 
   redis:
     image: redis:7-alpine
-    container_name: redis
     ports:
       - "6379:6379"
     healthcheck:
@@ -33,24 +29,22 @@ services:
     build:
       context: ../backend
       dockerfile: Dockerfile
-    container_name: backend
     ports:
       - "4000:4000"
     environment:
       NODE_ENV: development
-      APP_ENV: development
       PORT: 4000
       DATABASE_URL: postgresql://taskuser:taskpass@postgres:5432/taskdb
       REDIS_URL: redis://redis:6379
-      JWT_SECRET: change-me-in-production-min-32-chars-long-secret
-      JWT_EXPIRES_IN: 900
-      REFRESH_TOKEN_EXPIRES_IN: 604800
-      CORS_ORIGINS: http://localhost:3000,http://localhost
-      LOG_LEVEL: debug
+      JWT_SECRET: change-me-in-production-min-32-chars-here
+      JWT_EXPIRES_IN: "900"
+      REFRESH_TOKEN_EXPIRES_IN: "604800"
+      CORS_ORIGINS: http://localhost:3000
+      LOG_LEVEL: info
       SMTP_HOST: smtp.mailtrap.io
-      SMTP_PORT: 587
-      SMTP_USER: smtp-username
-      SMTP_PASS: smtp-password
+      SMTP_PORT: "587"
+      SMTP_USER: ""
+      SMTP_PASS: ""
       FROM_EMAIL: noreply@taskplatform.dev
     depends_on:
       postgres:
@@ -62,7 +56,6 @@ services:
     build:
       context: ../frontend
       dockerfile: Dockerfile
-    container_name: frontend
     ports:
       - "3000:3000"
     depends_on:
@@ -70,7 +63,6 @@ services:
 
   nginx:
     image: nginx:alpine
-    container_name: nginx
     ports:
       - "80:80"
     volumes:
@@ -81,7 +73,6 @@ services:
 
   prometheus:
     image: prom/prometheus:latest
-    container_name: prometheus
     ports:
       - "9090:9090"
     volumes:
@@ -89,7 +80,6 @@ services:
 
   grafana:
     image: grafana/grafana:latest
-    container_name: grafana
     ports:
       - "3001:3000"
     environment:

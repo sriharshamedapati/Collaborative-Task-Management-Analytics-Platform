@@ -1,20 +1,34 @@
-# Tech Stack Selection
+# Tech Stack Choices
 
-We declare the following technology choices and reasoning for the Real-Time Collaborative Task Management & Analytics Platform:
+## Frontend: React 18 with Vite
+React 18 with Vite provides fast hot module replacement and an excellent developer experience. Combined with TypeScript strict mode and Tailwind CSS, it enables rapid UI development with type safety. We use shadcn/ui for accessible, customizable components.
 
-## 1. Frontend: Option A - React 18+ with Vite
-- **Rationale**: React with Vite provides an extremely fast development environment with Hot Module Replacement (HMR) and a highly modular component structure. It enables us to build a dynamic, high-fidelity UI using Tailwind CSS and Headless UI / custom components that look modern and premium.
-- **Strict TypeScript**: We configure typescript with `"strict": true` in `tsconfig.json` to ensure code quality and type safety.
+## Backend: Node.js + Express.js
+Express.js is a minimal, flexible Node.js framework that gives full control over middleware ordering. It integrates seamlessly with Socket.IO for WebSocket support and has excellent ecosystem support for JWT, bcrypt, and PostgreSQL clients.
 
-## 2. Backend: Option A - Node.js + Express.js
-- **Rationale**: Express.js is a lightweight and flexible web application framework that allows us to build RESTful APIs quickly and integrate seamlessly with Node.js WebSockets (`ws`) and Prisma ORM. Its middleware architecture makes it straightforward to add authentication, rate limiting, Request IDs, and global error handling.
+## Database: PostgreSQL 15
+PostgreSQL offers robust JSONB support needed for activity_logs metadata, excellent full-text search for task filtering, and reliable ACID compliance. Using Prisma as the ORM for type-safe database access and migration management.
 
-## 3. Database & Caching: PostgreSQL 15+ & Redis 7
-- **Rationale**: PostgreSQL is the primary relational database, chosen for its strong ACID compliance, robust indexing capabilities, and clean handling of foreign key constraints (like `ON DELETE CASCADE`). Redis is utilized for caching, rate limiting authentication attempts, and as a message broker (Pub/Sub) for distributing WebSocket updates across cluster instances.
-- **ORM**: Prisma ORM is chosen for Node.js due to its type-safe database access, auto-generated TypeScript clients, and straightforward SQL schema migration support.
+## Cache & Pub/Sub: Redis 7
+Redis is mandatory for this project. Used for rate limiting (login attempts), WebSocket pub/sub (board events), and session/presence management with TTL keys.
 
-## 4. Real-Time Layer: Option B - Native ws library
-- **Rationale**: The native Node.js `ws` library is a high-performance, lightweight WebSocket implementation. It avoids the overhead of Socket.IO and allows us to adhere precisely to the custom WebSocket event type schema defined in the instructions.
+## Real-Time: Socket.IO
+Socket.IO provides automatic fallback, room management, and built-in reconnection handling. The room abstraction maps directly to our board-based subscription model.
 
-## 5. DevOps & Monitoring: Docker Compose + GitHub Actions + Prometheus + Grafana + Nginx
-- **Rationale**: Docker Compose orchestrates the environment locally, separating PostgreSQL, Redis, backend, frontend, Nginx, Prometheus, and Grafana into isolated services. Nginx acts as a reverse proxy routing requests securely. Prometheus scrapes HTTP metrics and connection counts, which Grafana visualizes in real-time.
+## Cloud: AWS
+AWS ECS with Fargate for containerized deployment, RDS PostgreSQL for managed database, ElastiCache for Redis, and ACM for SSL certificates.
+
+## Orchestration: Kubernetes (AWS EKS)
+Kubernetes provides declarative deployments, horizontal pod autoscaling, and rolling updates with zero downtime.
+
+## CI/CD: GitHub Actions
+GitHub Actions integrates natively with GitHub repositories, supports environment protection rules for manual approval gates, and has excellent Docker/GHCR integration.
+
+## Metrics: Prometheus + Grafana
+prom-client for Node.js metrics instrumentation. Prometheus scrapes the /metrics endpoint every 15 seconds. Grafana provides dashboards with alerting rules.
+
+## Logging: Winston (JSON structured logs)
+Winston configured with JSON formatter outputs one JSON object per line, compatible with log aggregation systems. Log level controlled via LOG_LEVEL environment variable.
+
+## Refresh Token Storage: localStorage
+Refresh tokens stored in localStorage for simplicity. Access tokens stored in memory only (React state via Zustand store). On page refresh, the app calls /api/v1/auth/refresh automatically before rendering protected routes.

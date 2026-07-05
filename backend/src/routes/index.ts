@@ -1,99 +1,118 @@
 import { Router } from 'express';
-import { authMiddleware } from '../middleware/auth';
-import { checkWorkspaceRole } from '../middleware/rbac';
-import { loginRateLimiter } from '../middleware/rate-limiter';
-import { validateBody } from '../validators';
-import {
-  registerSchema,
-  loginSchema,
-  updateProfileSchema
-} from '../validators/auth';
-import {
-  createWorkspaceSchema,
-  inviteMemberSchema,
-  updateMemberRoleSchema,
-  projectSchema,
-  boardSchema,
-  taskSchema,
-  moveTaskSchema,
-  commentSchema
-} from '../validators';
-
-import * as authController from '../controllers/auth';
-import * as workspaceController from '../controllers/workspace';
-import * as projectController from '../controllers/project';
-import * as taskController from '../controllers/task';
-import * as commentController from '../controllers/comment';
-import * as analyticsController from '../controllers/analytics';
-import * as notificationController from '../controllers/notification';
-import { getHealth, getReady, getMetrics } from '../controllers/health';
+import { authenticate, requireRole } from '../middleware/auth';
+import * as auth from '../controllers/authController';
+import * as workspace from '../controllers/workspaceController';
+import * as project from '../controllers/projectController';
+import * as board from '../controllers/boardController';
+import * as task from '../controllers/taskController';
+import * as comment from '../controllers/commentController';
+import * as analytics from '../controllers/analyticsController';
+import * as notification from '../controllers/notificationController';
+import { pool } from '../db/pool';
+import { getRedisClient } from '../utils/redis';
+import { successResponse } from '../utils/response';
+import { register } from '../utils/metrics';
 
 const router = Router();
 
-// ─── Health Checks ────────────────────────────────────────────────────────────
-router.get('/api/v1/health', getHealth);
-router.get('/api/v1/ready', getReady);
+// Health endpoints (no auth)
+router.get('/health', (req, res) => {
+  successResponse(res, { status: 'ok', timestamp: new Date().toISOString(), uptime: Math.floor(process.uptime()) }, 200, req.requestId);
+});
 
-// ─── Metrics (outside /api/v1) ─────────────────────────────────────────────────
-router.get('/metrics', getMetrics);
+router.get('/ready', async (req, res) => {
+  const checks: { database: string; redis: string } = { database: 'ok', redis: 'ok' };
+  let allOk = true;
 
-// ─── Auth Routes ───────────────────────────────────────────────────────────────
-router.post('/api/v1/auth/register', validateBody(registerSchema), authController.register);
-router.post('/api/v1/auth/login', loginRateLimiter, validateBody(loginSchema), authController.login);
-router.post('/api/v1/auth/logout', authMiddleware, authController.logout);
-router.post('/api/v1/auth/refresh', authController.refresh);
-router.get('/api/v1/auth/me', authMiddleware, authController.getMe);
-router.patch('/api/v1/auth/me', authMiddleware, validateBody(updateProfileSchema), authController.updateMe);
+  try {
+    await Promise.race([
+      pool.query('SELECT 1'),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 2000))
+    ]);
+  } catch {
+    checks.database = 'error';
+    allOk = false;
+  }
 
-// ─── Workspace Routes ──────────────────────────────────────────────────────────
-router.post('/api/v1/workspaces', authMiddleware, validateBody(createWorkspaceSchema), workspaceController.createWorkspace);
-router.get('/api/v1/workspaces', authMiddleware, workspaceController.listWorkspaces);
-router.get('/api/v1/workspaces/:workspaceId', authMiddleware, checkWorkspaceRole(['admin', 'manager', 'member', 'guest']), workspaceController.getWorkspaceDetails);
-router.delete('/api/v1/workspaces/:workspaceId', authMiddleware, checkWorkspaceRole(['admin']), workspaceController.deleteWorkspace);
+  try {
+    const redis = getRedisClient();
+    await Promise.race([
+      redis.ping(),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 2000))
+    ]);
+  } catch {
+    checks.redis = 'error';
+    allOk = false;
+  }
 
-// ─── Workspace Members Routes ──────────────────────────────────────────────────
-router.post('/api/v1/workspaces/:workspaceId/members', authMiddleware, checkWorkspaceRole(['admin']), validateBody(inviteMemberSchema), workspaceController.addWorkspaceMember);
-router.get('/api/v1/workspaces/:workspaceId/members', authMiddleware, checkWorkspaceRole(['admin', 'manager', 'member', 'guest']), workspaceController.listWorkspaceMembers);
-router.patch('/api/v1/workspaces/:workspaceId/members/:userId', authMiddleware, checkWorkspaceRole(['admin']), validateBody(updateMemberRoleSchema), workspaceController.updateWorkspaceMemberRole);
-router.delete('/api/v1/workspaces/:workspaceId/members/:userId', authMiddleware, checkWorkspaceRole(['admin']), workspaceController.removeWorkspaceMember);
+  if (allOk) {
+    return successResponse(res, { status: 'ready', checks }, 200, req.requestId);
+  }
 
-// ─── Project Routes ────────────────────────────────────────────────────────────
-router.post('/api/v1/workspaces/:workspaceId/projects', authMiddleware, checkWorkspaceRole(['admin', 'manager']), validateBody(projectSchema), projectController.createProject);
-router.get('/api/v1/workspaces/:workspaceId/projects', authMiddleware, checkWorkspaceRole(['admin', 'manager', 'member', 'guest']), projectController.listProjects);
-router.get('/api/v1/workspaces/:workspaceId/projects/:projectId', authMiddleware, checkWorkspaceRole(['admin', 'manager', 'member', 'guest']), projectController.getProjectDetails);
-router.patch('/api/v1/workspaces/:workspaceId/projects/:projectId', authMiddleware, checkWorkspaceRole(['admin', 'manager']), validateBody(projectSchema.partial()), projectController.updateProject);
-router.delete('/api/v1/workspaces/:workspaceId/projects/:projectId', authMiddleware, checkWorkspaceRole(['admin', 'manager']), projectController.deleteProject);
+  return res.status(503).json({
+    success: false,
+    data: { status: 'not_ready', checks },
+    requestId: req.requestId
+  });
+});
 
-// ─── Board Routes ──────────────────────────────────────────────────────────────
-router.post('/api/v1/projects/:projectId/boards', authMiddleware, checkWorkspaceRole(['admin', 'manager']), validateBody(boardSchema), projectController.createBoard);
-router.get('/api/v1/projects/:projectId/boards', authMiddleware, checkWorkspaceRole(['admin', 'manager', 'member', 'guest']), projectController.listBoards);
-router.patch('/api/v1/boards/:boardId', authMiddleware, checkWorkspaceRole(['admin', 'manager']), validateBody(boardSchema.partial()), projectController.updateBoard);
-router.delete('/api/v1/boards/:boardId', authMiddleware, checkWorkspaceRole(['admin', 'manager']), projectController.deleteBoard);
+// Auth routes
+router.post('/auth/register', auth.register);
+router.post('/auth/login', auth.login);
+router.post('/auth/logout', authenticate, auth.logout);
+router.post('/auth/refresh', auth.refresh);
+router.get('/auth/me', authenticate, auth.getMe);
+router.patch('/auth/me', authenticate, auth.updateMe);
 
-// ─── Task Routes ───────────────────────────────────────────────────────────────
-router.post('/api/v1/boards/:boardId/tasks', authMiddleware, checkWorkspaceRole(['admin', 'manager', 'member']), validateBody(taskSchema), taskController.createTask);
-router.get('/api/v1/boards/:boardId/tasks', authMiddleware, checkWorkspaceRole(['admin', 'manager', 'member', 'guest']), taskController.listTasks);
-router.get('/api/v1/tasks/:taskId', authMiddleware, checkWorkspaceRole(['admin', 'manager', 'member', 'guest']), taskController.getTaskDetails);
-router.patch('/api/v1/tasks/:taskId', authMiddleware, checkWorkspaceRole(['admin', 'manager', 'member']), validateBody(taskSchema.partial()), taskController.updateTask);
-router.patch('/api/v1/tasks/:taskId/move', authMiddleware, checkWorkspaceRole(['admin', 'manager', 'member']), validateBody(moveTaskSchema), taskController.moveTask);
-router.delete('/api/v1/tasks/:taskId', authMiddleware, checkWorkspaceRole(['admin', 'manager', 'member']), taskController.deleteTask);
+// Workspace routes
+router.post('/workspaces', authenticate, workspace.createWorkspace);
+router.get('/workspaces', authenticate, workspace.listWorkspaces);
+router.get('/workspaces/:workspaceId', authenticate, requireRole('admin', 'manager', 'member', 'guest'), workspace.getWorkspace);
+router.delete('/workspaces/:workspaceId', authenticate, requireRole('admin'), workspace.deleteWorkspace);
 
-// ─── Comment Routes ────────────────────────────────────────────────────────────
-router.post('/api/v1/tasks/:taskId/comments', authMiddleware, checkWorkspaceRole(['admin', 'manager', 'member']), validateBody(commentSchema), commentController.addComment);
-router.get('/api/v1/tasks/:taskId/comments', authMiddleware, checkWorkspaceRole(['admin', 'manager', 'member', 'guest']), commentController.listComments);
-router.patch('/api/v1/comments/:commentId', authMiddleware, checkWorkspaceRole(['admin', 'manager', 'member']), validateBody(commentSchema.partial()), commentController.editComment);
-router.delete('/api/v1/comments/:commentId', authMiddleware, checkWorkspaceRole(['admin', 'manager', 'member']), commentController.deleteComment);
+// Workspace member routes
+router.post('/workspaces/:workspaceId/members', authenticate, requireRole('admin'), workspace.addMember);
+router.get('/workspaces/:workspaceId/members', authenticate, requireRole('admin', 'manager', 'member', 'guest'), workspace.listMembers);
+router.patch('/workspaces/:workspaceId/members/:userId', authenticate, requireRole('admin'), workspace.updateMemberRole);
+router.delete('/workspaces/:workspaceId/members/:userId', authenticate, requireRole('admin'), workspace.removeMember);
 
-// ─── Activity Routes ───────────────────────────────────────────────────────────
-router.get('/api/v1/tasks/:taskId/activity', authMiddleware, checkWorkspaceRole(['admin', 'manager', 'member', 'guest']), analyticsController.getTaskActivityLog);
+// Project routes
+router.post('/workspaces/:workspaceId/projects', authenticate, requireRole('admin', 'manager'), project.createProject);
+router.get('/workspaces/:workspaceId/projects', authenticate, requireRole('admin', 'manager', 'member', 'guest'), project.listProjects);
+router.get('/workspaces/:workspaceId/projects/:projectId', authenticate, requireRole('admin', 'manager', 'member', 'guest'), project.getProject);
+router.patch('/workspaces/:workspaceId/projects/:projectId', authenticate, requireRole('admin', 'manager'), project.updateProject);
+router.delete('/workspaces/:workspaceId/projects/:projectId', authenticate, requireRole('admin', 'manager'), project.deleteProject);
 
-// ─── Analytics Routes ──────────────────────────────────────────────────────────
-router.get('/api/v1/workspaces/:workspaceId/analytics/summary', authMiddleware, checkWorkspaceRole(['admin', 'manager']), analyticsController.getWorkspaceSummaryAnalytics);
-router.get('/api/v1/workspaces/:workspaceId/analytics/member/:userId', authMiddleware, checkWorkspaceRole(['admin', 'manager']), analyticsController.getMemberAnalytics);
+// Board routes
+router.post('/projects/:projectId/boards', authenticate, board.createBoard);
+router.get('/projects/:projectId/boards', authenticate, board.listBoards);
+router.patch('/boards/:boardId', authenticate, board.updateBoard);
+router.delete('/boards/:boardId', authenticate, board.deleteBoard);
 
-// ─── Notification Routes ───────────────────────────────────────────────────────
-router.get('/api/v1/notifications', authMiddleware, notificationController.listNotifications);
-router.patch('/api/v1/notifications/read', authMiddleware, notificationController.markNotificationsAsRead);
-router.delete('/api/v1/notifications/:notificationId', authMiddleware, notificationController.deleteNotification);
+// Task routes
+router.post('/boards/:boardId/tasks', authenticate, requireRole('admin', 'manager', 'member'), task.createTask);
+router.get('/boards/:boardId/tasks', authenticate, requireRole('admin', 'manager', 'member', 'guest'), task.listTasks);
+router.get('/tasks/:taskId', authenticate, task.getTask);
+router.patch('/tasks/:taskId', authenticate, task.updateTask);
+router.patch('/tasks/:taskId/move', authenticate, requireRole('admin', 'manager', 'member'), task.moveTask);
+router.delete('/tasks/:taskId', authenticate, task.deleteTask);
+
+// Comment routes
+router.post('/tasks/:taskId/comments', authenticate, requireRole('admin', 'manager', 'member'), comment.addComment);
+router.get('/tasks/:taskId/comments', authenticate, comment.listComments);
+router.patch('/comments/:commentId', authenticate, comment.editComment);
+router.delete('/comments/:commentId', authenticate, comment.deleteComment);
+
+// Activity
+router.get('/tasks/:taskId/activity', authenticate, task.getTaskActivity);
+
+// Analytics
+router.get('/workspaces/:workspaceId/analytics/summary', authenticate, requireRole('admin', 'manager'), analytics.getAnalyticsSummary);
+router.get('/workspaces/:workspaceId/analytics/member/:userId', authenticate, requireRole('admin', 'manager'), analytics.getMemberAnalytics);
+
+// Notifications
+router.get('/notifications', authenticate, notification.listNotifications);
+router.patch('/notifications/read', authenticate, notification.markAsRead);
+router.delete('/notifications/:notificationId', authenticate, notification.deleteNotification);
 
 export default router;

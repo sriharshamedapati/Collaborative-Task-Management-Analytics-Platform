@@ -1,33 +1,69 @@
 import { create } from 'zustand';
 import { User } from '../types';
+import { setAccessToken } from '../services/api';
+import api from '../services/api';
 
-interface AuthStore {
+interface AuthState {
   user: User | null;
-  accessToken: string | null;
   isAuthenticated: boolean;
   isLoading: boolean;
-  setAuth: (user: User, accessToken: string) => void;
-  setAccessToken: (token: string) => void;
-  logout: () => void;
-  setLoading: (loading: boolean) => void;
+  login: (email: string, password: string) => Promise<void>;
+  register: (email: string, username: string, password: string) => Promise<void>;
+  logout: () => Promise<void>;
+  initialize: () => Promise<void>;
 }
 
-export const useAuthStore = create<AuthStore>((set) => ({
+export const useAuthStore = create<AuthState>((set) => ({
   user: null,
-  accessToken: null,       // NEVER stored in localStorage
   isAuthenticated: false,
-  isLoading: true,         // Start as true — we check refresh on mount
+  isLoading: true,
 
-  setAuth: (user: User, accessToken: string) =>
-    set({ user, accessToken, isAuthenticated: true, isLoading: false }),
+  initialize: async () => {
+    set({ isLoading: true });
+    const refreshToken = localStorage.getItem('refreshToken');
+    if (!refreshToken) {
+      set({ isLoading: false, isAuthenticated: false });
+      return;
+    }
 
-  setAccessToken: (token: string) =>
-    set({ accessToken: token }),
+    try {
+      const { data } = await api.post('/auth/refresh', { refreshToken });
+      const { accessToken, refreshToken: newRefreshToken } = data.data.tokens;
+      setAccessToken(accessToken);
+      localStorage.setItem('refreshToken', newRefreshToken);
 
-  logout: () => {
-    localStorage.removeItem('refreshToken');
-    set({ user: null, accessToken: null, isAuthenticated: false, isLoading: false });
+      const meRes = await api.get('/auth/me');
+      set({ user: meRes.data.data.user, isAuthenticated: true, isLoading: false });
+    } catch {
+      localStorage.removeItem('refreshToken');
+      setAccessToken(null);
+      set({ isLoading: false, isAuthenticated: false, user: null });
+    }
   },
 
-  setLoading: (loading: boolean) => set({ isLoading: loading })
+  login: async (email, password) => {
+    const { data } = await api.post('/auth/login', { email, password });
+    const { user, tokens } = data.data;
+    setAccessToken(tokens.accessToken);
+    localStorage.setItem('refreshToken', tokens.refreshToken);
+    set({ user, isAuthenticated: true });
+  },
+
+  register: async (email, username, password) => {
+    const { data } = await api.post('/auth/register', { email, username, password });
+    const { user, tokens } = data.data;
+    setAccessToken(tokens.accessToken);
+    localStorage.setItem('refreshToken', tokens.refreshToken);
+    set({ user, isAuthenticated: true });
+  },
+
+  logout: async () => {
+    const refreshToken = localStorage.getItem('refreshToken');
+    try {
+      await api.post('/auth/logout', { refreshToken });
+    } catch { /* ignore */ }
+    localStorage.removeItem('refreshToken');
+    setAccessToken(null);
+    set({ user: null, isAuthenticated: false });
+  }
 }));

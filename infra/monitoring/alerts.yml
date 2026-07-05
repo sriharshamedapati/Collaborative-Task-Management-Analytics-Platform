@@ -1,20 +1,31 @@
 groups:
   - name: taskplatform_alerts
     rules:
-      - alert: InstanceDown
-        expr: up == 0
+      - alert: HighErrorRate
+        expr: |
+          rate(http_requests_total{status_code=~"5.."}[5m])
+          / rate(http_requests_total[5m]) > 0.05
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "API 5xx error rate above 5%"
+          description: "Error rate is {{ $value | humanizePercentage }} for the last 2 minutes."
+
+      - alert: HighP95Latency
+        expr: |
+          histogram_quantile(0.95, rate(http_request_duration_seconds_bucket[5m])) > 2.0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "P95 response time above 2 seconds"
+
+      - alert: ServiceNotReady
+        expr: |
+          absent(up{job="backend"}) or up{job="backend"} == 0
         for: 1m
         labels:
           severity: critical
         annotations:
-          summary: "Instance {{ $labels.instance }} down"
-          description: "An instance of the task management platform has been down for more than 1 minute."
-
-      - alert: HighHttpLatency
-        expr: http_request_duration_seconds{quantile="0.9"} > 2
-        for: 2m
-        labels:
-          severity: warning
-        annotations:
-          summary: "High HTTP latency on {{ $labels.route }}"
-          description: "90% of requests on route {{ $labels.route }} are taking longer than 2 seconds."
+          summary: "Backend service is down"

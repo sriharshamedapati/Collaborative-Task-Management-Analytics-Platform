@@ -1,43 +1,29 @@
-# ─── Stage 1: Builder ─────────────────────────────────────────────────────────
+# Stage 1: builder
 FROM node:20-alpine AS builder
 
 WORKDIR /app
 
-# Copy package files
 COPY package*.json ./
-COPY prisma ./prisma/
-
-# Install ALL dependencies (including devDeps for compilation)
 RUN npm ci
 
-# Copy source code
 COPY . .
-
-# Generate Prisma client
-RUN npx prisma generate
-
-# Compile TypeScript
 RUN npm run build
 
-# ─── Stage 2: Production ──────────────────────────────────────────────────────
+# Stage 2: production
 FROM node:20-alpine AS production
 
 WORKDIR /app
 
-# Copy package files
 COPY package*.json ./
-COPY prisma ./prisma/
+RUN npm ci --only=production
 
-# Install production dependencies only
-RUN npm ci --omit=dev
-
-# Copy compiled output from builder
 COPY --from=builder /app/dist ./dist
-COPY --from=builder /app/node_modules/.prisma ./node_modules/.prisma
+COPY --from=builder /app/migrations ./migrations
+COPY --from=builder /app/seeds ./seeds
 
-# Run as non-root user
+RUN addgroup -g 1001 -S nodejs && adduser -S nodejs -u 1001
 USER node
 
 EXPOSE 4000
 
-CMD ["node", "dist/server.js"]
+CMD ["node", "dist/index.js"]
